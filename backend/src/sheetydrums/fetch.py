@@ -38,6 +38,22 @@ def download_audio(url: str) -> DownloadedAudio:
     return _download_audio(url)
 
 
+def cached_audio_path(video_id: str, url: str) -> Path:
+    """Local WAV for an existing project: the cached file if present, without
+    touching the network; otherwise re-download `url`.
+
+    Re-runs (retune, fix-the-rest) must use this rather than `download_audio`:
+    yt-dlp's "already downloaded" check looks for the pre-conversion file
+    (e.g. `.webm`), which the WAV extraction deletes, so `download_audio`
+    re-fetches the whole song from YouTube every time — and a transient 403
+    then fails the re-run even though the audio is on disk.
+    """
+    cached: Path = _CACHE_DIR / f"{video_id}.wav"
+    if cached.exists():
+        return cached
+    return _download_audio(url).path
+
+
 def resolve_audio_source(audio_input: str) -> Path:
     """Return a local Path to the audio for `audio_input` (a path or URL).
 

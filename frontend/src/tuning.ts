@@ -13,6 +13,10 @@ export interface NotationDiff {
   removed: number;
   perClass: Record<string, { added: number; removed: number }>;
   changedBars: number[];
+  /** Set by the edit layer's preview when the re-run moved the bar lines (bar
+   * count/indices differ). The score can't redraw a different layout in place,
+   * so the review panel says so instead of showing the old bars as if current. */
+  barLayout?: { before: number; after: number };
 }
 
 /** Data-level diff of two notations, matched by bar index then (instrument,
@@ -466,6 +470,14 @@ function renderDiagnostics(host: HTMLElement, d: Diagnostics): void {
 
 function renderDiff(host: HTMLElement, diff: NotationDiff): void {
   host.innerHTML = '';
+  if (diff.barLayout) {
+    const note = el('div', 'diff-head');
+    note.textContent =
+      `Bar lines changed (${diff.barLayout.before} → ${diff.barLayout.after} bars). ` +
+      'The score below still shows the current bars — Accept to see the new layout ' +
+      '(you can revert it from Versions).';
+    host.appendChild(note);
+  }
   if (diff.added === 0 && diff.removed === 0) {
     host.textContent = 'No change from the current transcription.';
     return;
