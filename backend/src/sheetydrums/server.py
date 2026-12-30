@@ -278,7 +278,7 @@ def _run_retune_job(job: JobState, video_id: str, params_dict: dict[str, Any]) -
     from sheetydrums.cli import serialize_to_schema
     from sheetydrums.config import CLIConfig
     from sheetydrums.factory import build_pipeline
-    from sheetydrums.fetch import download_audio
+    from sheetydrums.fetch import cached_audio_path
     from sheetydrums.params import PipelineParams
 
     def on_progress(msg: str) -> None:
@@ -295,7 +295,7 @@ def _run_retune_job(job: JobState, video_id: str, params_dict: dict[str, Any]) -
             return
 
         on_progress("preparing audio…")
-        downloaded = download_audio(url)  # idempotent — hits the local cache
+        audio_path = cached_audio_path(video_id, url)  # cache first; network only if missing
         params = PipelineParams.from_dict(params_dict)
         # Web projects are always transcribed with DrumSep on (the /transcribe
         # default), so re-tune the same way.
@@ -307,7 +307,7 @@ def _run_retune_job(job: JobState, video_id: str, params_dict: dict[str, Any]) -
             on_progress=on_progress,
         )
         # No stem paths — the drum-stem/drumless already exist; don't rewrite them.
-        result = pipeline.transcribe(downloaded.path)
+        result = pipeline.transcribe(audio_path)
         notation: dict[str, Any] = serialize_to_schema(result)
         job.result = {
             "preview": True,
@@ -334,7 +334,7 @@ def _run_fix_the_rest_job(job: JobState, video_id: str, selection_id: str | None
     from sheetydrums.cli import serialize_to_schema
     from sheetydrums.config import CLIConfig
     from sheetydrums.factory import build_pipeline
-    from sheetydrums.fetch import download_audio
+    from sheetydrums.fetch import cached_audio_path
     from sheetydrums.layering import compose, notation_to_system_ops
     from sheetydrums.params import PipelineParams
     from sheetydrums.search.knobs import targeted_lanes
@@ -358,7 +358,7 @@ def _run_fix_the_rest_job(job: JobState, video_id: str, selection_id: str | None
             return
 
         on_progress("preparing audio…")
-        downloaded = download_audio(url)  # idempotent — hits the local cache
+        audio_path = cached_audio_path(video_id, url)  # cache first; network only if missing
         config: CLIConfig = CLIConfig(use_drumsep=True, verbose=False)
         cache_dir = store.stages_dir(video_id)
         base_params: dict[str, Any] = project.get("params") or PipelineParams().to_dict()
@@ -367,7 +367,7 @@ def _run_fix_the_rest_job(job: JobState, video_id: str, selection_id: str | None
             pipeline = build_pipeline(
                 config, params=PipelineParams.from_dict(params_dict), cache_dir=cache_dir
             )
-            return serialize_to_schema(pipeline.transcribe(downloaded.path))
+            return serialize_to_schema(pipeline.transcribe(audio_path))
 
         on_progress(f"searching params against {len(selections)} verified section(s)…")
         outcome = fix_the_rest(base_params, run, selections)

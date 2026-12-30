@@ -121,6 +121,15 @@ Walking skeleton works end to end with real Demucs + real ADTOF + real Beat This
   middle (if a 3-cluster survives the merge) → tom_mid. Per-song clustering
   avoids the kit-tuning problem (a metal kit's floor tom can share centroid
   with a jazz kit's mid tom). Single-pitch songs land on tom_mid uniformly.
+- **Downbeat phase correction** (`phase_correct.py`, Dec 2026 rewrite) — trusts
+  Beat This!'s downbeats by default. Per section (runs of regular bars between
+  Beat This!'s irregular ones) it rotates bar lines only when the "downbeat"
+  carries ≥25% of the section's on-beat snares and another rotation doubles the
+  backbeat snare count; half-bar shifts are never made (snare can't tell them
+  apart; kicks often peak on beat 3). The old song-wide kick vote shifted whole
+  sections by a beat (Joywave "It's A Trip!", "144"). On all cached songs the
+  new rule is a no-op. Mid-song short bars still render as stretched 4/4 —
+  see "Irregular-length bars" in `docs/v2-backlog.md`.
 - **Validation on Treble Charger — Brand New Low** (see
   `backend/scripts/eval/`): v2-collapsed scoring is **F1 = 91.2%** (matches v1
   within noise, no regression); full 10-class scoring is **F1 = 78.5%**.
