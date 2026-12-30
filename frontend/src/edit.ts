@@ -432,9 +432,10 @@ export function setupEditing(ctx: EditContext): EditHandle {
     // corrections stay overlaid (not "overwritten") in the preview.
     const previewEff = applySelections(previewBase, persisted);
     const diff = diffNotation(notation, previewEff);
-    // Reuse the current bars only when the re-tune didn't change the bar layout
-    // (the tuning knobs never do). If it did, skip the in-layer render — the diff
-    // summary still shows; nothing breaks.
+    // Reuse the current bars only when the re-run didn't change the bar layout.
+    // If it did (e.g. a beats-stage change moved the bar lines), the score can't
+    // be redrawn in place — flag it so the review panel says the score shown is
+    // still the current one, rather than silently looking unchanged.
     const sameBars =
       previewEff.bars.length === model.bars.length &&
       previewEff.bars.every((b, i) => b.index === model.bars[i]!.index);
@@ -445,8 +446,9 @@ export function setupEditing(ctx: EditContext): EditHandle {
       }
       redrawBands();
       flagChangedBars(diff.changedBars);
+      return diff;
     }
-    return diff;
+    return { ...diff, barLayout: { before: model.bars.length, after: previewEff.bars.length } };
   };
 
   const clearPreview = (): void => {
