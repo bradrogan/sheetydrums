@@ -77,7 +77,7 @@ def search(
     best = _evaluate(base_params, run, selections, scored, tol)
     for name in proposal.knobs:
         spec = KNOB_SPECS[name]
-        for value in spec.grid:
+        for value in spec.values_around(spec.get(best.params)):
             cand = _evaluate(spec.set(best.params, value), run, selections, scored, tol)
             if _better(cand, best):
                 best = cand

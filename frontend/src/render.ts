@@ -119,6 +119,17 @@ const STAVE_WIDTH = 800;
 const GRACE_INSET_PX = 13;
 const PAREN_INSET_PX = 8;
 
+/**
+ * Width handed to VexFlow's Formatter. The 800-wide screen bar keeps its
+ * historical STAVE_WIDTH - 80. Narrow (print) bars justify into the stave's
+ * actual note region, so a clef at the line start doesn't push notes past the
+ * barline.
+ */
+function formatWidth(bv: BarView): number {
+  if (bv.width === STAVE_WIDTH) return STAVE_WIDTH - 80;
+  return Math.max(40, bv.contentX1 - bv.contentX0 - 16);
+}
+
 /** One rendered note's geometry, keyed to its position in the bar. */
 export interface NoteView {
   /** Position within the bar as a whole-note fraction (0 = downbeat). */
@@ -150,7 +161,12 @@ export interface BarView {
   gridXs?: number[];
   /** Whether this bar drew the clef + time signature (the first bar). */
   showClef: boolean;
+  /** Draw the time signature after the clef. Defaults to showClef; the print
+   *  layout repeats the clef at every line start but the meter only once. */
+  showTimeSig: boolean;
   timeSig: string;
+  /** viewBox width of this bar's SVG. 800 on screen; narrower for print. */
+  width: number;
 }
 
 export interface RenderModel {
@@ -220,6 +236,114 @@ export function renderScore(
   return { bars: barViews, instrumentYs: computeInstrumentYs() };
 }
 
+/** Bars per system (line) in the printed PDF. */
+export const PRINT_BARS_PER_LINE = 4;
+/**
+ * viewBox width of one printed bar. Narrower than the 800-wide screen bar, so
+ * at PRINT_BARS_PER_LINE across a letter page the staff stays a readable size
+ * (≈0.25in tall) while a bar of straight 16ths still has room.
+ */
+const PRINT_BAR_WIDTH = 320;
+
+/**
+ * Render a static, print-only copy of the score: PRINT_BARS_PER_LINE bars per
+ * line, each line starting with a percussion clef (time signature on the first
+ * line only) and a bar number. Separate from the interactive score so screen
+ * layout, playback and edit overlays are untouched. Always the readable (non-
+ * grid) engraving.
+ */
+export function renderPrintScore(
+  container: HTMLElement,
+  events: DrumTranscriptionEventsV1Draft,
+  sourceTitle?: string,
+): void {
+  container.innerHTML = '';
+  const tsLabel = `${events.time_signature.numerator}/${events.time_signature.denominator}`;
+  container.appendChild(buildPrintHeader(events, tsLabel, sourceTitle));
+  for (const [i, bar] of events.bars.entries()) {
+    const lineStart = i % PRINT_BARS_PER_LINE === 0;
+    const bv = makeBarView(bar.index, 0, 0, lineStart, tsLabel, PRINT_BAR_WIDTH, i === 0);
+    bv.row.className = 'print-bar';
+    // Bar number only at each line start, like a printed chart.
+    const label = bv.row.querySelector('.bar-label');
+    if (label) label.textContent = lineStart ? String(bar.index) : '\u00a0';
+    container.appendChild(bv.row);
+    drawBar(bv, bar, false);
+    // Static copy: no playhead / highlight overlays.
+    bv.playhead.remove();
+    bv.highlight.remove();
+  }
+}
+
+/**
+ * Strip upload boilerplate from a YouTube-style title: trailing "(Official
+ * Video)", "[HQ]", "Lyrics" etc. Leaves real parentheticals ("(Live)") alone.
+ */
+export function cleanSongTitle(raw: string): string {
+  const junk = /official|video|audio|lyric|visuali[sz]er|\bhq\b|\bhd\b|\b4k\b|remaster/i;
+  let t = raw.trim();
+  for (;;) {
+    const m = t.match(/\s*[([]([^()[\]]*)[)\]]\s*$/);
+    if (m && junk.test(m[1]!)) { t = t.slice(0, m.index).trim(); continue; }
+    const tail = t.match(/\s+(lyrics?|official (music )?video)\s*$/i);
+    if (tail) { t = t.slice(0, tail.index).trim(); continue; }
+    break;
+  }
+  return t || raw.trim();
+}
+
+/** "Artist - Song" → { artist, song }; otherwise the whole thing is the song. */
+export function splitArtist(title: string): { artist?: string; song: string } {
+  const m = title.match(/^(.+?)\s+[-–—~]\s+(.+)$/);
+  return m ? { artist: m[1]!.trim(), song: m[2]!.trim() } : { song: title };
+}
+
+function formatDuration(seconds: number): string {
+  const s = Math.max(0, Math.round(seconds));
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+}
+
+/** Title block for page 1 of the printout: song, artist, tempo, length, meter. */
+function buildPrintHeader(
+  events: DrumTranscriptionEventsV1Draft,
+  tsLabel: string,
+  sourceTitle?: string,
+): HTMLElement {
+  const { artist, song } = splitArtist(cleanSongTitle(sourceTitle || 'Untitled'));
+  const header = document.createElement('header');
+  header.className = 'print-header';
+
+  const h1 = document.createElement('h1');
+  h1.className = 'print-title';
+  h1.textContent = song;
+  header.appendChild(h1);
+
+  if (artist) {
+    const by = document.createElement('div');
+    by.className = 'print-artist';
+    by.textContent = artist;
+    header.appendChild(by);
+  }
+
+  const lastBar = events.bars[events.bars.length - 1];
+  const duration =
+    events.duration_seconds ??
+    (lastBar ? lastBar.start_seconds + (60 / events.tempo_bpm) * events.time_signature.numerator : 0);
+
+  const meta = document.createElement('div');
+  meta.className = 'print-meta';
+  const tempo = document.createElement('span');
+  tempo.className = 'print-tempo';
+  // ♩ = 136 — the standard metronome mark.
+  tempo.innerHTML = `<span class="print-quarter">\u2669</span> = ${Math.round(events.tempo_bpm)}`;
+  const facts = document.createElement('span');
+  facts.className = 'print-facts';
+  facts.textContent = [tsLabel, formatDuration(duration), `${events.bars.length} bars`].join('  ·  ');
+  meta.append(tempo, facts);
+  header.appendChild(meta);
+  return header;
+}
+
 /** Build the (empty) DOM skeleton for one bar. Drawing happens in drawBar. */
 function makeBarView(
   index: number,
@@ -227,6 +351,8 @@ function makeBarView(
   endSeconds: number,
   showClef: boolean,
   timeSig: string,
+  width = BAR_SVG_WIDTH,
+  showTimeSig = showClef,
 ): BarView {
   const row = document.createElement('div');
   row.className = 'bar-row';
@@ -260,12 +386,14 @@ function makeBarView(
     playhead,
     highlight,
     contentX0: STAVE_X,
-    contentX1: STAVE_X + STAVE_WIDTH,
+    contentX1: STAVE_X + width,
     svgHeight: BAR_SVG_HEIGHT,
     notes: [],
     barWholeNotes: (num ?? 4) / (den ?? 4),
     showClef,
+    showTimeSig,
     timeSig,
+    width,
   };
 }
 
@@ -280,8 +408,10 @@ export function drawBar(
   gridMode = false,
   // Verified selections for edit-mode delta coloring; only used in grid mode.
   regions?: OriginRegion[],
+  // Before/after preview marks (see DeltaMarks); only used in grid mode.
+  marks?: DeltaMarks,
 ): void {
-  const { svgHost, timeSig, showClef } = barView;
+  const { svgHost, timeSig, showClef, showTimeSig, width } = barView;
   svgHost.innerHTML = '';
   barView.notes = [];
   barView.gridXs = undefined;
@@ -294,19 +424,20 @@ export function drawBar(
   svgHost.appendChild(barView.playhead);
 
   const renderer = new Renderer(svgHost, Renderer.Backends.SVG);
-  renderer.resize(BAR_SVG_WIDTH, BAR_SVG_HEIGHT);
+  renderer.resize(width, BAR_SVG_HEIGHT);
   const ctx = renderer.getContext();
   // VexFlow writes width/height attributes on its SVG but no viewBox.
   // Add one so print CSS can scale the SVG to the page width.
   const svgEl = svgHost.querySelector('svg');
   if (svgEl) {
-    svgEl.setAttribute('viewBox', `0 0 ${BAR_SVG_WIDTH} ${BAR_SVG_HEIGHT}`);
+    svgEl.setAttribute('viewBox', `0 0 ${width} ${BAR_SVG_HEIGHT}`);
     svgEl.setAttribute('preserveAspectRatio', 'xMidYMid meet');
   }
 
-  const stave = new Stave(STAVE_X, STAVE_Y, STAVE_WIDTH);
+  const stave = new Stave(STAVE_X, STAVE_Y, width);
   if (showClef) {
-    stave.addClef('percussion').addTimeSignature(timeSig);
+    stave.addClef('percussion');
+    if (showTimeSig) stave.addTimeSignature(timeSig);
   }
   stave.setContext(ctx).draw();
 
@@ -325,7 +456,7 @@ export function drawBar(
 
   // Grid (edit) mode: fixed 16th-note lattice so notes never shift as you edit.
   if (gridMode) {
-    drawGridBar(ctx, stave, barView, bar, num ?? 4, den ?? 4, barLengthInSixteenths, sixteenthsPerBeat, regions);
+    drawGridBar(ctx, stave, barView, bar, num ?? 4, den ?? 4, barLengthInSixteenths, sixteenthsPerBeat, regions, marks);
     return;
   }
 
@@ -342,7 +473,7 @@ export function drawBar(
     voice.setStrict(false);
     voice.addTickables(tickables);
     const beams = beamGroups.map((group) => new Beam(group));
-    new Formatter().joinVoices([voice]).format([voice], STAVE_WIDTH - 80);
+    new Formatter().joinVoices([voice]).format([voice], formatWidth(barView));
     insetLeadingOrnament(noteColumns.map((c) => c.note), barView.contentX0);
     voice.draw(ctx, stave);
     for (const beam of beams) beam.setContext(ctx).draw();
@@ -377,7 +508,7 @@ export function drawBar(
   // first would render individual flags with the beam overlaid on top.
   const beams = beamGroups.map((group) => new Beam(group));
 
-  new Formatter().joinVoices([voice]).format([voice], STAVE_WIDTH - 80);
+  new Formatter().joinVoices([voice]).format([voice], formatWidth(barView));
   insetLeadingOrnament(staveNotes, barView.contentX0);
   voice.draw(ctx, stave);
 
@@ -421,6 +552,7 @@ function drawGridBar(
   maxSixteenth: number,
   sixteenthsPerBeat: number,
   regions?: OriginRegion[],
+  marks?: DeltaMarks,
 ): void {
   const span = barView.contentX1 - barView.contentX0;
   const gridX = (slot: number): number => barView.contentX0 + (slot / maxSixteenth) * span;
@@ -438,6 +570,7 @@ function drawGridBar(
     sixteenthsPerBeat,
     bar.index,
     regions,
+    marks,
   );
   if (staveNotes.length === 0) return;
 
@@ -445,7 +578,7 @@ function drawGridBar(
   voice.setStrict(false);
   voice.addTickables([...leadingRests, ...staveNotes]);
   const beams = beamGroups.map((group) => new Beam(group));
-  new Formatter().joinVoices([voice]).format([voice], STAVE_WIDTH - 80);
+  new Formatter().joinVoices([voice]).format([voice], formatWidth(barView));
 
   // Override the formatter's proportional x with the fixed grid slot x. Shift
   // the TickContext (not x_shift) so each note's grace/parenthesis modifiers move
@@ -642,6 +775,7 @@ function buildStaveNotes(
   sixteenthsPerBeat: number,
   barIndex = 0,
   regions?: OriginRegion[],
+  marks?: DeltaMarks,
 ): BuildResult {
   // Group hits at the same position into one chord (one StaveNote, multi-key).
   const byPosition = new Map<string, Note[]>();
@@ -714,6 +848,7 @@ function buildStaveNotes(
     // Edit-mode delta coloring: tint verified (user) noteheads. No-op unless
     // `regions` is passed (i.e. only in the grid/edit render path).
     colorByOrigin(staveNote, hits, barIndex, regions);
+    colorByMark(staveNote, hits, marks); // before/after preview: overrides origin tint
     attachGrace(staveNote, hits);
     attachGhost(staveNote, hits);
     staveNotes.push(staveNote);
@@ -992,6 +1127,51 @@ function colorByOrigin(
     const o = noteOrigin(barIndex, hit.instrument, regions);
     if (o !== 'base') note.setKeyStyle(k, ORIGIN_STYLE[o]);
   });
+}
+
+/** Before/after preview marks, keyed `${instrument}@${position}` (the same key
+ * `diffNotation` uses): `removed` on the before staff, `added` on the after one.
+ * A reclassify reads as a removed note above and an added note below. */
+export type DeltaMarks = Map<string, 'added' | 'removed'>;
+
+const MARK_STYLE: Record<'added' | 'removed', { fillStyle: string; strokeStyle: string }> = {
+  added: ORIGIN_STYLE.system, // the reserved system-pass orange
+  removed: { fillStyle: '#c62828', strokeStyle: '#c62828' },
+};
+
+function colorByMark(note: StaveNote, hits: readonly Note[], marks: DeltaMarks | undefined): void {
+  if (!marks || marks.size === 0) return;
+  hits.forEach((hit, k) => {
+    const m = marks.get(`${hit.instrument}@${hit.position}`);
+    if (m) note.setKeyStyle(k, MARK_STYLE[m]);
+  });
+}
+
+/**
+ * Draw `bar` as a "before" staff in its own host directly above `bv`'s staff,
+ * for the stacked before/after preview. Uses a scratch copy of the BarView so
+ * the real one's geometry (notes, gridXs, playhead) that sync + editing read is
+ * untouched. Returns the host; the caller removes it when the preview ends.
+ */
+export function drawBeforeStaff(
+  bv: BarView,
+  bar: DrumTranscriptionEventsV1Draft['bars'][number],
+  regions: OriginRegion[] | undefined,
+  marks: DeltaMarks,
+): HTMLDivElement {
+  const host = document.createElement('div');
+  host.className = 'bar-svg bar-before';
+  host.dataset.tag = 'before';
+  const scratch: BarView = {
+    ...bv,
+    svgHost: host,
+    playhead: document.createElement('div'),
+    highlight: document.createElement('div'),
+    notes: [],
+  };
+  drawBar(scratch, bar, true, regions, marks);
+  bv.row.insertBefore(host, bv.svgHost);
+  return host;
 }
 
 export function drawSelectionBand(bv: BarView, laneY: number, className: string): HTMLDivElement {

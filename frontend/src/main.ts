@@ -1,8 +1,9 @@
-import { renderScore } from './render';
+import { renderScore, renderPrintScore, cleanSongTitle } from './render';
 import { createYouTubePlayer, type PlayerHandle } from './playback';
 import { createAudioPlayer } from './audioPlayer';
 import { SyncController } from './sync';
 import { setupEditing, editSession, type EditHandle } from './edit';
+import { setupFixTheRest } from './fixrest';
 import { setupTuning } from './tuning';
 import { openSettings } from './settings';
 import { injectPoo } from './poo';
@@ -355,9 +356,17 @@ async function showProject(videoId: string, opts?: { edit?: boolean }): Promise<
   ];
   byId('meta').textContent = titleBits.filter(Boolean).join(' · ');
   const model = renderScore(byId('score'), events);
+  // Print/PDF gets its own denser engraving. Rebuild it right before printing
+  // (button or Cmd+P) so it reflects in-place edits made since load.
+  printEvents = events;
+  printTitle = project.source?.title;
   byId('raw').textContent = JSON.stringify(events, null, 2);
 
   const sync = new SyncController(model);
+  // Persisted verified selections (the user layer). edit.ts mutates this array
+  // in place as selections are committed; the fix-the-rest launcher reads the
+  // same reference to know whether there's anything to learn from.
+  const selections = (project.selections ?? []) as unknown as api.Selection[];
   const editHandle = setupEditing({
     project,
     notation: events,
@@ -366,9 +375,7 @@ async function showProject(videoId: string, opts?: { edit?: boolean }): Promise<
     editToggle: byId('edit-toggle') as HTMLButtonElement,
     saveBtn: byId('save-btn') as HTMLButtonElement,
     scoreEl: byId('score'),
-    // Persisted verified selections (the user layer) to draw as bands. edit.ts
-    // mutates this array in place as selections are committed — no full reload.
-    selections: (project.selections ?? []) as unknown as api.Selection[],
+    selections,
     // Raw base notation, so removing a selection reverts its region to it.
     base: (project.base_notation ?? project.notation) as Notation,
     // Left-panel container the editing controls render into.
@@ -376,6 +383,12 @@ async function showProject(videoId: string, opts?: { edit?: boolean }): Promise<
   });
   await setupPlayback(project, model, sync);
   setupTuningPanel(project, events, editHandle);
+  setupFixTheRest({
+    project,
+    editHandle,
+    selections,
+    reload: () => { void showProject(project.video_id, { edit: true }); },
+  });
   // Re-enter edit mode after a rebuild requested it (e.g. accepting/discarding a
   // re-tune, which happens from edit mode) so the verified sections stay visible
   // instead of dropping the user to the plain view.
@@ -599,6 +612,21 @@ async function setupPlayback(
 }
 
 backBtn.addEventListener('click', () => navigate('#/'));
+// The notation the print copy is built from — set when a project opens.
+let printEvents: Parameters<typeof renderPrintScore>[1] | null = null;
+let printTitle: string | undefined;
+let titleBeforePrint = document.title;
+window.addEventListener('beforeprint', () => {
+  if (!printEvents) return;
+  renderPrintScore(byId('print-score'), printEvents, printTitle);
+  // "Save as PDF" names the file after document.title — use the song.
+  titleBeforePrint = document.title;
+  if (printTitle) document.title = cleanSongTitle(printTitle);
+});
+window.addEventListener('afterprint', () => {
+  byId('print-score').innerHTML = '';
+  document.title = titleBeforePrint;
+});
 pdfBtn.addEventListener('click', () => window.print());
 // Settings: change the projects directory (optionally moving existing files),
 // then refresh the list to reflect the new store.

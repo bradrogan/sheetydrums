@@ -16,6 +16,8 @@
 // 2d's job is to route these edits to /projects/{id}/selections instead.
 import {
   drawBar,
+  drawBeforeStaff,
+  type DeltaMarks,
   parsePosition,
   formatPosition,
   laneOf,
@@ -142,7 +144,9 @@ export function setupEditing(ctx: EditContext): EditHandle {
   // selection toolbar's Verify is the commit.
   saveBtn.hidden = true;
 
+  let stackedHosts: HTMLElement[] = []; // before/after preview staves (see clearStacked)
   const rerenderAll = (gridMode: boolean): void => {
+    clearStacked(); // any redraw of the committed score ends a before/after preview
     for (const bv of model.bars) {
       const bar = notation.bars.find((b) => b.index === bv.index);
       // Grid (edit) mode gets delta coloring from the verified selections;
@@ -353,6 +357,11 @@ export function setupEditing(ctx: EditContext): EditHandle {
     document.getElementById('tune-toggle')?.classList.remove('active');
     const tuningPanel = document.getElementById('tuning-panel');
     if (tuningPanel) tuningPanel.hidden = true;
+    // Same for the "Fix the rest" launcher + panel (a stray preview is dropped by
+    // the rerender below; just clear the UI so it doesn't linger).
+    document.getElementById('fixrest-toggle')?.classList.remove('active');
+    const fixrestPanel = document.getElementById('fixrest-panel');
+    if (fixrestPanel) fixrestPanel.hidden = true;
     editSession.dirty = false;
     sel.clear();
     hideToolbar();
@@ -439,7 +448,21 @@ export function setupEditing(ctx: EditContext): EditHandle {
     for (const bv of model.bars) bv.row.classList.toggle('bar-changed', changed.includes(bv.index));
   };
 
+  // Stacked before/after staves: each bar's committed version is drawn above its
+  // proposed one. Hosts live beside svgHost in the row, so drawBar never wipes them.
+  function clearStacked(): void {
+    for (const h of stackedHosts) h.remove();
+    stackedHosts = [];
+    for (const bv of model.bars) {
+      bv.row.classList.remove('bar-stacked');
+      delete bv.svgHost.dataset.tag;
+    }
+  }
+  const keysOf = (bar: Notation['bars'][number] | undefined): Set<string> =>
+    new Set((bar?.notes ?? []).map((n) => `${n.instrument}@${n.position}`));
+
   const preview = (previewBase: Notation): NotationDiff => {
+    clearStacked();
     // Compose the re-tuned base with the user's verified selections so their
     // corrections stay overlaid (not "overwritten") in the preview.
     const previewEff = applySelections(previewBase, persisted);
@@ -453,8 +476,17 @@ export function setupEditing(ctx: EditContext): EditHandle {
       previewEff.bars.every((b, i) => b.index === model.bars[i]!.index);
     if (sameBars) {
       for (const bv of model.bars) {
-        const bar = previewEff.bars.find((b) => b.index === bv.index);
-        if (bar) drawBar(bv, bar, true, persisted);
+        const before = notation.bars.find((b) => b.index === bv.index);
+        const after = previewEff.bars.find((b) => b.index === bv.index);
+        if (!before || !after) continue;
+        const bk = keysOf(before);
+        const ak = keysOf(after);
+        const removed: DeltaMarks = new Map([...bk].filter((k) => !ak.has(k)).map((k) => [k, 'removed']));
+        const added: DeltaMarks = new Map([...ak].filter((k) => !bk.has(k)).map((k) => [k, 'added']));
+        stackedHosts.push(drawBeforeStaff(bv, before, persisted, removed));
+        drawBar(bv, after, true, persisted, added);
+        bv.row.classList.add('bar-stacked');
+        bv.svgHost.dataset.tag = 'after';
       }
       redrawBands();
       flagChangedBars(diff.changedBars);
@@ -549,7 +581,7 @@ function resolveSixteenth(barView: BarView, x: number, maxSixteenth: number): nu
 }
 
 /** Screen-space rect of a 16th column (its x-span across the full staff height),
- * used to place the editor beside the column so it never covers it. */
+ * used to place the editor off the bar so it never covers its notes. */
 function columnRect(
   barView: BarView,
   slot: number,
@@ -811,19 +843,31 @@ function openColumnPopover(args: ColumnPopoverArgs): void {
     positionBesideColumn();
   }
 
-  // Place the panel beside the active column (never over it), flipping to the
-  // other side and clamping to the viewport so far-left/right columns work.
+  // Place the panel off the bar being edited so none of its notes are hidden:
+  // below the staff if it fits in the viewport, else above, and only beside the
+  // column (the old placement, which covers neighbouring beats) as a last resort.
   function positionBesideColumn(): void {
     const col = columnRect(barView, sixteenth, maxSixteenth);
     const w = box.offsetWidth || 180;
     const h = box.offsetHeight || 260;
-    const gap = 14;
+    const gap = 10;
     const m = 8;
-    let left = col.right + gap; // prefer the right of the column
-    if (left + w > window.innerWidth - m) left = col.left - gap - w; // flip left near the right edge
-    left = clamp(left, m, window.innerWidth - w - m);
-    let top = col.top + (col.bottom - col.top) / 2 - h / 2; // vertically centred on the staff
-    top = clamp(top, m, window.innerHeight - h - m);
+    const colMid = (col.left + col.right) / 2;
+    const centredLeft = clamp(colMid - w / 2, m, window.innerWidth - w - m);
+    let left: number;
+    let top: number;
+    if (col.bottom + gap + h <= window.innerHeight - m) {
+      left = centredLeft;
+      top = col.bottom + gap; // below the bar
+    } else if (col.top - gap - h >= m) {
+      left = centredLeft;
+      top = col.top - gap - h; // above the bar
+    } else {
+      left = col.right + gap + 4; // beside the column, flipping near the right edge
+      if (left + w > window.innerWidth - m) left = col.left - gap - 4 - w;
+      left = clamp(left, m, window.innerWidth - w - m);
+      top = clamp(col.top + (col.bottom - col.top) / 2 - h / 2, m, window.innerHeight - h - m);
+    }
     box.style.left = `${left}px`;
     box.style.top = `${top}px`;
   }

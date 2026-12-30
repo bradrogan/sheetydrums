@@ -337,7 +337,7 @@ def _run_fix_the_rest_job(job: JobState, video_id: str, selection_id: str | None
     from sheetydrums.fetch import cached_audio_path
     from sheetydrums.layering import compose, notation_to_system_ops
     from sheetydrums.params import PipelineParams
-    from sheetydrums.search.knobs import targeted_lanes
+    from sheetydrums.search.knobs import KNOB_SPECS, targeted_lanes
     from sheetydrums.search.loop import fix_the_rest
 
     def on_progress(msg: str) -> None:
@@ -362,6 +362,12 @@ def _run_fix_the_rest_job(job: JobState, video_id: str, selection_id: str | None
         config: CLIConfig = CLIConfig(use_drumsep=True, verbose=False)
         cache_dir = store.stages_dir(video_id)
         base_params: dict[str, Any] = project.get("params") or PipelineParams().to_dict()
+        # Seed the search from the applied system pass's params when there is one:
+        # that's the score's current state, so a re-run continues from it (and the
+        # knob sweeps re-centre on its values) instead of re-finding it from the
+        # base params. No better candidate → it returns that same pass.
+        applied_params = (project.get("system_layer") or {}).get("params")
+        seed_params: dict[str, Any] = applied_params or base_params
 
         def run(params_dict: dict[str, Any]) -> dict[str, Any]:
             pipeline = build_pipeline(
@@ -370,8 +376,12 @@ def _run_fix_the_rest_job(job: JobState, video_id: str, selection_id: str | None
             return serialize_to_schema(pipeline.transcribe(audio_path))
 
         on_progress(f"searching params against {len(selections)} verified section(s)…")
-        outcome = fix_the_rest(base_params, run, selections)
-        lanes = targeted_lanes(set(outcome.tried_knobs))
+        outcome = fix_the_rest(seed_params, run, selections)
+        # The pass supersedes any applied one, so target the lanes of every knob
+        # that ends up off the base params (incl. ones the seed pass moved and this
+        # run didn't re-try), not just this run's — else Apply would drop them.
+        moved = {n for n, spec in KNOB_SPECS.items() if spec.get(outcome.params) != spec.get(base_params)}
+        lanes = targeted_lanes(set(outcome.tried_knobs) | moved)
         base: dict[str, Any] = project.get("notation") or {}
         candidate = run(outcome.params)  # cached upstream — cheap
         ops = notation_to_system_ops(base, candidate, lanes, selections)

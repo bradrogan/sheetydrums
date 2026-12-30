@@ -138,6 +138,7 @@ export function setupTuning(ctx: TuningContext): void {
   reviewHead.textContent = 'Preview — not saved yet';
   const reviewHint = el('div', 'tuning-review-hint muted');
   reviewHint.textContent =
+    'Each bar shows before (top) and after (bottom): removed notes red, added orange. ' +
     'Changed bars are highlighted on the score and your verified sections are kept. ' +
     'Accept to save this as the new base, or Discard to go back.';
   const diffBox = el('div', 'tuning-diff');
