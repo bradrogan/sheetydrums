@@ -118,6 +118,7 @@ export function setupFixTheRest(ctx: FixContext): void {
 
   function renderPreviewReady(added: number, removed: number, bars: number): void {
     if (!preview) return;
+    if (added === 0 && removed === 0) return renderNothingNew();
     const { status, actions } = shell();
     const lanes = preview.targeted_lanes.join(', ') || 'no';
     const fit = preview.converged ? 'matches' : 'best partial for';
@@ -126,9 +127,30 @@ export function setupFixTheRest(ctx: FixContext): void {
       `Preview — not applied yet. +${added} / −${removed} across ${bars} bar(s) in the ${lanes} lane(s).`));
     status.appendChild(el('div', 'muted',
       `This ${fit} your verified sections (F1 ${Math.round(preview.score_f1 * 100)}%). ` +
+      'Each bar shows before (top) and after (bottom): removed notes red, added orange. ' +
       'Changed bars are highlighted; your verified sections are kept.'));
     actions.appendChild(button('Apply', 'accept', () => void doApply()));
     actions.appendChild(button('Discard', 'ghost', () => { dropPreview(); close(); }));
+  }
+
+  // The search's best candidate is the score as it already is — either the
+  // applied pass again, or (with none applied) the base. Say so rather than show
+  // an empty preview with an Apply button that would change nothing.
+  function renderNothingNew(): void {
+    if (!preview) return;
+    const f1 = Math.round(preview.score_f1 * 100);
+    const converged = preview.converged;
+    dropPreview(); // nothing to overlay; restores the single-staff score
+    const { status, actions } = shell();
+    const applied = (ctx.project.system_layer?.ops?.length ?? 0) > 0;
+    status.appendChild(el('div', '', applied
+      ? 'No further changes found — the best fit is the fix you already applied.'
+      : 'No changes found — nothing the search can adjust fits your verified sections better.'));
+    status.appendChild(el('div', 'muted', converged
+      ? `Your verified sections are reproduced (F1 ${f1}%).`
+      : `Best fit to your verified sections: F1 ${f1}%. The remaining corrections may be ` +
+        "beyond what the adjustable settings can reach — they stay as your verified edits."));
+    actions.appendChild(button('Close', 'ghost', close));
   }
 
   async function doApply(): Promise<void> {

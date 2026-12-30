@@ -280,6 +280,8 @@ export function drawBar(
   gridMode = false,
   // Verified selections for edit-mode delta coloring; only used in grid mode.
   regions?: OriginRegion[],
+  // Before/after preview marks (see DeltaMarks); only used in grid mode.
+  marks?: DeltaMarks,
 ): void {
   const { svgHost, timeSig, showClef } = barView;
   svgHost.innerHTML = '';
@@ -325,7 +327,7 @@ export function drawBar(
 
   // Grid (edit) mode: fixed 16th-note lattice so notes never shift as you edit.
   if (gridMode) {
-    drawGridBar(ctx, stave, barView, bar, num ?? 4, den ?? 4, barLengthInSixteenths, sixteenthsPerBeat, regions);
+    drawGridBar(ctx, stave, barView, bar, num ?? 4, den ?? 4, barLengthInSixteenths, sixteenthsPerBeat, regions, marks);
     return;
   }
 
@@ -421,6 +423,7 @@ function drawGridBar(
   maxSixteenth: number,
   sixteenthsPerBeat: number,
   regions?: OriginRegion[],
+  marks?: DeltaMarks,
 ): void {
   const span = barView.contentX1 - barView.contentX0;
   const gridX = (slot: number): number => barView.contentX0 + (slot / maxSixteenth) * span;
@@ -438,6 +441,7 @@ function drawGridBar(
     sixteenthsPerBeat,
     bar.index,
     regions,
+    marks,
   );
   if (staveNotes.length === 0) return;
 
@@ -642,6 +646,7 @@ function buildStaveNotes(
   sixteenthsPerBeat: number,
   barIndex = 0,
   regions?: OriginRegion[],
+  marks?: DeltaMarks,
 ): BuildResult {
   // Group hits at the same position into one chord (one StaveNote, multi-key).
   const byPosition = new Map<string, Note[]>();
@@ -714,6 +719,7 @@ function buildStaveNotes(
     // Edit-mode delta coloring: tint verified (user) noteheads. No-op unless
     // `regions` is passed (i.e. only in the grid/edit render path).
     colorByOrigin(staveNote, hits, barIndex, regions);
+    colorByMark(staveNote, hits, marks); // before/after preview: overrides origin tint
     attachGrace(staveNote, hits);
     attachGhost(staveNote, hits);
     staveNotes.push(staveNote);
@@ -992,6 +998,51 @@ function colorByOrigin(
     const o = noteOrigin(barIndex, hit.instrument, regions);
     if (o !== 'base') note.setKeyStyle(k, ORIGIN_STYLE[o]);
   });
+}
+
+/** Before/after preview marks, keyed `${instrument}@${position}` (the same key
+ * `diffNotation` uses): `removed` on the before staff, `added` on the after one.
+ * A reclassify reads as a removed note above and an added note below. */
+export type DeltaMarks = Map<string, 'added' | 'removed'>;
+
+const MARK_STYLE: Record<'added' | 'removed', { fillStyle: string; strokeStyle: string }> = {
+  added: ORIGIN_STYLE.system, // the reserved system-pass orange
+  removed: { fillStyle: '#c62828', strokeStyle: '#c62828' },
+};
+
+function colorByMark(note: StaveNote, hits: readonly Note[], marks: DeltaMarks | undefined): void {
+  if (!marks || marks.size === 0) return;
+  hits.forEach((hit, k) => {
+    const m = marks.get(`${hit.instrument}@${hit.position}`);
+    if (m) note.setKeyStyle(k, MARK_STYLE[m]);
+  });
+}
+
+/**
+ * Draw `bar` as a "before" staff in its own host directly above `bv`'s staff,
+ * for the stacked before/after preview. Uses a scratch copy of the BarView so
+ * the real one's geometry (notes, gridXs, playhead) that sync + editing read is
+ * untouched. Returns the host; the caller removes it when the preview ends.
+ */
+export function drawBeforeStaff(
+  bv: BarView,
+  bar: DrumTranscriptionEventsV1Draft['bars'][number],
+  regions: OriginRegion[] | undefined,
+  marks: DeltaMarks,
+): HTMLDivElement {
+  const host = document.createElement('div');
+  host.className = 'bar-svg bar-before';
+  host.dataset.tag = 'before';
+  const scratch: BarView = {
+    ...bv,
+    svgHost: host,
+    playhead: document.createElement('div'),
+    highlight: document.createElement('div'),
+    notes: [],
+  };
+  drawBar(scratch, bar, true, regions, marks);
+  bv.row.insertBefore(host, bv.svgHost);
+  return host;
 }
 
 export function drawSelectionBand(bv: BarView, laneY: number, className: string): HTMLDivElement {

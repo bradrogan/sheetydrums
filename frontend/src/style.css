@@ -1533,3 +1533,25 @@ button.icon-btn {
 .settings-error {
   color: var(--crayon-red);
 }
+
+/* === Stacked before/after preview (re-tune + fix the rest) ===
+   Each bar shows its committed staff (.bar-before) above the proposed one. */
+.bar-row.bar-stacked .bar-svg::after {
+  content: attr(data-tag);
+  position: absolute;
+  top: 2px;
+  right: 6px;
+  font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  font-size: 0.65rem;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: #888;
+  pointer-events: none;
+}
+.bar-row.bar-stacked .bar-before {
+  opacity: 0.55;
+  border-bottom: 1px dashed var(--ink-soft);
+}
+.bar-row.bar-stacked.bar-changed .bar-before {
+  opacity: 1;
+}

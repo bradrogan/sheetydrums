@@ -100,8 +100,10 @@
               <!-- "Fix the rest of the song for this": runs the edit-scored
                    search over the verified sections. Edit-mode only (CSS). -->
               <button type="button" id="fixrest-toggle" class="ghost edit-hub-toggle">✨ Fix the rest…</button>
-              <div id="edit-panel" hidden></div>
+              <!-- Directly under its button, above #edit-panel: a long verified-
+                   sections list would otherwise push the progress below the fold. -->
               <div id="fixrest-panel" hidden></div>
+              <div id="edit-panel" hidden></div>
             </div>
             <div id="poo-doodle" class="no-print" aria-hidden="true" title="drum harder"></div>
           </aside>
