@@ -127,13 +127,12 @@ class Pipeline:
                 )
 
         # Cache Beat This!'s raw output (skips the model on re-runs); the cheap
-        # kick-driven phase correction below always re-runs from the cached grid.
+        # hit-driven phase correction below always re-runs from the cached grid.
         grid: BeatGrid = self._cache.grid("grid_raw", lambda: self._beat_tracker.track(mix))
-        # Downbeat-phase correction: Beat This! can place downbeats off-phase
-        # in songs with sparse intros or strong backbeats. Use kick locations
-        # to rotate the downbeat labels onto the beats kicks actually land on.
-        # No-op when there aren't enough kicks or the kick distribution is
-        # too uniform to be confident.
+        # Downbeat-phase correction: per section (runs of regular bars between
+        # Beat This!'s irregular ones), rotate the bar lines only where the
+        # snare backbeat clearly says the section is an odd number of beats
+        # off. Usually a no-op — Beat This!'s phase is trusted by default.
         n_downbeats_before: int = sum(1 for b in grid.beats if b.is_downbeat)
         grid = correct_downbeat_phase(hits, grid)
         n_downbeats_after: int = sum(1 for b in grid.beats if b.is_downbeat)
