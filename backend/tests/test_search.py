@@ -263,3 +263,37 @@ def test_base_already_correct_needs_no_rounds() -> None:
 
     out = fix_the_rest(_base(), already, [sel])
     assert out.converged and out.rounds == 0 and out.tried_knobs == ()
+
+
+# === re-centred sweeps (a re-run continues past the default grid's edge) ===
+
+TOM_THR = "transcription.thresholds[tom]"
+
+
+def test_values_around_default_is_the_grid() -> None:
+    spec = KNOB_SPECS[TOM_THR]
+    assert spec.values_around(spec.default) == spec.grid
+
+
+def test_values_around_extends_past_the_edge_within_bounds() -> None:
+    spec = KNOB_SPECS[TOM_THR]
+    vals = spec.values_around(max(spec.grid))  # a pass already pushed it to 0.28
+    assert max(vals) > max(spec.grid)  # can keep going up…
+    assert set(spec.grid) <= set(vals)  # …and still return toward the default
+    assert spec.values_around(0.40)[-1] == spec.hi  # clamped to the hard bound
+
+
+def test_fix_the_rest_continues_from_an_applied_pass_at_the_grid_edge() -> None:
+    # Joywave, Dec 2026: a pass set the tom threshold to 0.28 (the default grid's
+    # top); the remaining false toms only go once it reaches >= 0.32. Seeded from
+    # that pass, the re-run must get there instead of re-finding 0.28.
+    def run(params: dict[str, Any]) -> dict[str, Any]:
+        thr = KNOB_SPECS[TOM_THR].get(params)
+        return _notation({1: [("tom_mid", "0")] + ([("tom_mid", "1/2")] if thr < 0.32 else [])})
+
+    sel = _selection("tom_mid", 1, [("tom_mid", "0")],
+                     ops=[{"kind": "delete", "bar": 1, "position": "1/2", "instrument": "tom_mid"}])
+    seed = KNOB_SPECS[TOM_THR].set(_base(), 0.28)
+    out = fix_the_rest(seed, run, [sel])
+    assert out.converged and out.score.f1 == 1.0
+    assert KNOB_SPECS[TOM_THR].get(out.params) >= 0.32

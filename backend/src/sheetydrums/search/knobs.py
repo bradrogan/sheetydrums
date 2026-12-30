@@ -6,7 +6,8 @@ value in a `PipelineParams` dict — so the search treats a plain scalar
 (`transcription.thresholds[hihat]`) uniformly.
 
 Defaults mirror the stage constructors (`stages/expander.py`,
-`stages/transcription.py`); grids bracket each default. Kept scalar-only for now
+`stages/transcription.py`); grids bracket each default, and a sweep re-centres
+them on the knob's current value (`values_around`) within hard [lo, hi] bounds. Kept scalar-only for now
 — the 2-tuple window knobs (`cymbal_window_seconds`, `tom_centroid_band_hz`) are
 deferred, so ride/crash misclassification isn't yet reachable by the heuristic.
 """
@@ -47,17 +48,29 @@ class KnobSpec:
     name: str                    # dotted, e.g. "transcription.thresholds[hihat]"
     lanes: tuple[str, ...]       # staff lanes this knob affects (D4 targeting)
     default: float
-    grid: tuple[float, ...]      # coarse candidate values the search tries
+    grid: tuple[float, ...]      # coarse candidate values, bracketing `default`
     get: Callable[[dict[str, Any]], float]
     set: Callable[[dict[str, Any], float], dict[str, Any]]
+    lo: float                    # hard bounds a search value is clamped to
+    hi: float
 
     @property
     def span(self) -> float:
         return (max(self.grid) - min(self.grid)) or 1.0
 
+    def values_around(self, current: float) -> tuple[float, ...]:
+        """Candidate values for a sweep starting at `current`: the default grid
+        plus the same offsets re-centred on `current`, clamped to [lo, hi]. With
+        `current` at the default this is just `grid`; once a pass has pushed a
+        knob to the grid's edge (e.g. the tom threshold at 0.28), a re-run can
+        keep going in that direction instead of stalling at the edge."""
+        shift = current - self.default
+        moved = {round(min(self.hi, max(self.lo, g + shift)), 4) for g in self.grid}
+        return tuple(sorted(set(self.grid) | moved))
+
 
 def _scalar(name: str, group: str, field: str, lanes: tuple[str, ...],
-            default: float, grid: tuple[float, ...]) -> KnobSpec:
+            default: float, grid: tuple[float, ...], lo: float, hi: float) -> KnobSpec:
     def get(p: dict[str, Any]) -> float:
         v = (p.get(group) or {}).get(field)
         return default if v is None else float(v)
@@ -69,7 +82,7 @@ def _scalar(name: str, group: str, field: str, lanes: tuple[str, ...],
         out[group] = grp
         return out
 
-    return KnobSpec(name, lanes, default, grid, get, setv)
+    return KnobSpec(name, lanes, default, grid, get, setv, lo, hi)
 
 
 def _grid_around(default: float, offsets: tuple[float, ...], lo: float, hi: float) -> tuple[float, ...]:
@@ -80,7 +93,8 @@ def _grid_around(default: float, offsets: tuple[float, ...], lo: float, hi: floa
 def _threshold(cls: str) -> KnobSpec:
     idx = ADTOF_CLASSES.index(cls)
     default = ADTOF_DEFAULTS[idx]
-    grid = _grid_around(default, (-0.08, -0.04, 0.04, 0.08), lo=0.06, hi=0.42)
+    lo, hi = 0.06, 0.42
+    grid = _grid_around(default, (-0.08, -0.04, 0.04, 0.08), lo=lo, hi=hi)
 
     def get(p: dict[str, Any]) -> float:
         t = (p.get("transcription") or {}).get("thresholds")
@@ -95,7 +109,7 @@ def _threshold(cls: str) -> KnobSpec:
         out["transcription"] = grp
         return out
 
-    return KnobSpec(f"transcription.thresholds[{cls}]", THRESHOLD_LANES[cls], default, grid, get, setv)
+    return KnobSpec(f"transcription.thresholds[{cls}]", THRESHOLD_LANES[cls], default, grid, get, setv, lo, hi)
 
 
 # The catalog. Names are the proposer's vocabulary.
@@ -104,18 +118,18 @@ KNOB_SPECS: dict[str, KnobSpec] = {
     for spec in (
         # hi-hat open/closed classification
         _scalar("expander.hihat_unimodal_open_threshold", "expander", "hihat_unimodal_open_threshold",
-                ("hihat",), 0.40, (0.20, 0.30, 0.40, 0.50, 0.60, 0.70)),
+                ("hihat",), 0.40, (0.20, 0.30, 0.40, 0.50, 0.60, 0.70), 0.05, 1.0),
         _scalar("expander.hihat_clearly_loose", "expander", "hihat_clearly_loose",
-                ("hihat",), 0.70, (0.50, 0.60, 0.70, 0.80, 0.90)),
+                ("hihat",), 0.70, (0.50, 0.60, 0.70, 0.80, 0.90), 0.2, 1.5),
         _scalar("expander.hihat_clearly_tight", "expander", "hihat_clearly_tight",
-                ("hihat",), 0.15, (0.05, 0.10, 0.15, 0.20, 0.30)),
+                ("hihat",), 0.15, (0.05, 0.10, 0.15, 0.20, 0.30), 0.0, 0.6),
         _scalar("expander.hihat_bimodal_min_fraction", "expander", "hihat_bimodal_min_fraction",
-                ("hihat",), 0.15, (0.05, 0.10, 0.15, 0.25)),
+                ("hihat",), 0.15, (0.05, 0.10, 0.15, 0.25), 0.0, 0.5),
         # tom pitch clustering
         _scalar("expander.tom_uniform_spread_hz", "expander", "tom_uniform_spread_hz",
-                ("tom_high", "tom_mid", "tom_low"), 25.0, (10.0, 25.0, 40.0, 60.0, 90.0)),
+                ("tom_high", "tom_mid", "tom_low"), 25.0, (10.0, 25.0, 40.0, 60.0, 90.0), 0.0, 200.0),
         _scalar("expander.tom_min_cluster_gap_hz", "expander", "tom_min_cluster_gap_hz",
-                ("tom_high", "tom_mid", "tom_low"), 25.0, (10.0, 25.0, 40.0, 60.0)),
+                ("tom_high", "tom_mid", "tom_low"), 25.0, (10.0, 25.0, 40.0, 60.0), 0.0, 200.0),
         # per-class detection thresholds
         _threshold("kick"), _threshold("snare"), _threshold("tom"),
         _threshold("hihat"), _threshold("cymbal"),
