@@ -125,6 +125,17 @@ export function setupEditing(ctx: EditContext): EditHandle {
   const sel = new SelectionController();
   // Baseline to revert in-memory edits to when leaving without verifying.
   let saved: Notation = structuredClone(notation);
+  // Revert the in-memory notation to `saved` IN PLACE (each bar keeps its object
+  // identity). Replacing `notation.bars` wholesale detached any bar the beat
+  // popover was holding, so its later edits mutated an orphan: drawn on screen,
+  // recorded as ops, but absent from `notation` — Verify froze the region
+  // without them and they vanished on leaving edit mode.
+  const revertToSaved = (): void => {
+    for (const bar of notation.bars) {
+      const savedBar = saved.bars.find((b) => b.index === bar.index);
+      bar.notes = structuredClone(savedBar?.notes ?? []);
+    }
+  };
 
   // Edits are committed per verified selection (POST /selections), not via a
   // blanket notation PUT, so the old global Save button stays hidden — the
@@ -281,7 +292,7 @@ export function setupEditing(ctx: EditContext): EditHandle {
   // the next commit's frozen notes (and into the discard baseline).
   const startDraft = (lane: LaneKey, bar: number): void => {
     if (sel.hasEdits) {
-      notation.bars = structuredClone(saved).bars;
+      revertToSaved();
       sel.begin(lane, bar);
       rerenderAll(true);
     } else {
@@ -299,7 +310,7 @@ export function setupEditing(ctx: EditContext): EditHandle {
   // Mirrors startDraft's discard-of-uncommitted-edits before switching.
   const editExisting = (existing: api.Selection): void => {
     if (sel.hasEdits) {
-      notation.bars = structuredClone(saved).bars;
+      revertToSaved();
       sel.edit(existing);
       rerenderAll(true);
     } else {
@@ -360,7 +371,7 @@ export function setupEditing(ctx: EditContext): EditHandle {
         if (!(await commit())) return false; // commit failed → stay in edit mode
       } else {
         // discard: revert the in-memory edits to the pre-edit baseline
-        notation.bars = structuredClone(saved).bars;
+        revertToSaved();
       }
     }
     exitEditMode();
@@ -399,8 +410,6 @@ export function setupEditing(ctx: EditContext): EditHandle {
   // one), begin a single-bar draft on the tapped lane (Q2 — a lone edit still
   // lives in a lane × bar selection), then open the lane-scoped beat editor.
   sync.onEditClick = (barView, x, y) => {
-    const bar = notation.bars.find((b) => b.index === barView.index);
-    if (!bar) return;
     const lane = laneAtY(model, y);
     const r = sel.region();
     const inDraft =
@@ -411,6 +420,9 @@ export function setupEditing(ctx: EditContext): EditHandle {
     }
     const active = sel.region();
     if (!active) return;
+    // Look the bar up only after any draft switch above (which may revert edits).
+    const bar = notation.bars.find((b) => b.index === barView.index);
+    if (!bar) return;
     const sixteenth = resolveSixteenth(barView, x, maxSixteenth);
     openColumnPopover({
       bar, barView, sixteenth, maxSixteenth, numerator,
