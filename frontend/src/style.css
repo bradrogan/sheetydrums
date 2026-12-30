@@ -1055,43 +1055,107 @@ body.editing-mode #poo-doodle {
   margin-top: 0;
 }
 
-/* Print → PDF flow: window.print() exports the score only. Hide chrome,
- * strip the score-card frame, and scale each bar SVG to the page width via
- * the viewBox attribute set in render.ts. */
+/* Print → PDF flow: window.print() exports the score only. The interactive
+ * #score is swapped for #print-score — a denser copy (PRINT_BARS_PER_LINE bars
+ * per line, narrow viewBox) that main.ts rebuilds on `beforeprint`. */
+#print-score {
+  display: none;
+}
 @media print {
   body {
     margin: 0;
     background: white;
   }
-  .no-print {
+  .no-print,
+  #score {
     display: none !important;
   }
   main {
     margin: 0;
   }
-  #score {
-    border: none;
-    padding: 0;
-    margin: 0;
+  #print-score {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr); /* = PRINT_BARS_PER_LINE */
+    gap: 0.04in 0; /* bars on a line touch so barlines join */
     background: white;
   }
-  .bar-row {
-    page-break-inside: avoid;
+  /* Title block, page 1 only — engraved-score style: centered serif title,
+     artist beneath, tempo mark left and song facts right over a hairline. */
+  .print-header {
+    grid-column: 1 / -1;
+    font-family: "Baskerville", "Hoefler Text", Georgia, "Times New Roman", serif;
+    color: #111;
+    text-align: center;
+    margin: 0 0 0.18in 0;
+  }
+  #print-score .print-title {
+    /* Beat the app's hand-drawn h1 font. */
+    font-family: inherit;
+    color: inherit;
+    text-transform: none;
+    font-size: 24pt;
+    font-weight: 600;
+    letter-spacing: 0.02em;
+    line-height: 1.1;
+    margin: 0;
+  }
+  .print-artist {
+    font-size: 12pt;
+    font-style: italic;
+    color: #444;
+    margin-top: 0.04in;
+  }
+  .print-meta {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    margin-top: 0.14in;
+    padding-bottom: 0.05in;
+    border-bottom: 0.75pt solid #999;
+    font-size: 10pt;
+  }
+  .print-tempo {
+    font-weight: 600;
+  }
+  .print-quarter {
+    font-size: 13pt;
+  }
+  .print-facts {
+    color: #444;
+    white-space: pre; /* keep the spaced-out separators */
+  }
+  .print-bar {
+    min-width: 0;
     break-inside: avoid;
-    margin-bottom: 0.25in;
+    page-break-inside: avoid;
   }
-  .bar-svg {
-    width: 100%;
-    overflow: visible;
+  .print-bar .bar-label {
+    font-size: 7pt;
+    line-height: 1;
+    margin: 0 0 -0.12in 0; /* tuck into the empty space above the staff */
+    position: relative;
+    z-index: 1;
   }
-  .bar-svg svg {
+  .print-bar .bar-svg {
+    max-width: none;
+  }
+  .print-bar .bar-svg svg {
     width: 100% !important;
     height: auto !important;
     display: block;
+    overflow: visible;
   }
+  /* Defining any margin box makes Chrome drop its own header/footer (date,
+     page title, URL) — so we own the footer: just a page number. */
   @page {
     size: letter portrait;
     margin: 0.5in;
+    @bottom-center {
+      content: counter(page) " / " counter(pages);
+      font-family: Georgia, serif;
+      font-size: 8pt;
+      color: #777;
+    }
   }
 }
 

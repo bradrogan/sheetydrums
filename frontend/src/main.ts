@@ -1,4 +1,4 @@
-import { renderScore } from './render';
+import { renderScore, renderPrintScore, cleanSongTitle } from './render';
 import { createYouTubePlayer, type PlayerHandle } from './playback';
 import { createAudioPlayer } from './audioPlayer';
 import { SyncController } from './sync';
@@ -356,6 +356,10 @@ async function showProject(videoId: string, opts?: { edit?: boolean }): Promise<
   ];
   byId('meta').textContent = titleBits.filter(Boolean).join(' · ');
   const model = renderScore(byId('score'), events);
+  // Print/PDF gets its own denser engraving. Rebuild it right before printing
+  // (button or Cmd+P) so it reflects in-place edits made since load.
+  printEvents = events;
+  printTitle = project.source?.title;
   byId('raw').textContent = JSON.stringify(events, null, 2);
 
   const sync = new SyncController(model);
@@ -608,6 +612,21 @@ async function setupPlayback(
 }
 
 backBtn.addEventListener('click', () => navigate('#/'));
+// The notation the print copy is built from — set when a project opens.
+let printEvents: Parameters<typeof renderPrintScore>[1] | null = null;
+let printTitle: string | undefined;
+let titleBeforePrint = document.title;
+window.addEventListener('beforeprint', () => {
+  if (!printEvents) return;
+  renderPrintScore(byId('print-score'), printEvents, printTitle);
+  // "Save as PDF" names the file after document.title — use the song.
+  titleBeforePrint = document.title;
+  if (printTitle) document.title = cleanSongTitle(printTitle);
+});
+window.addEventListener('afterprint', () => {
+  byId('print-score').innerHTML = '';
+  document.title = titleBeforePrint;
+});
 pdfBtn.addEventListener('click', () => window.print());
 // Settings: change the projects directory (optionally moving existing files),
 // then refresh the list to reflect the new store.
